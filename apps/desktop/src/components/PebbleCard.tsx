@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   Check,
   Copy,
@@ -30,7 +30,7 @@ interface PebbleCardProps {
   onReEnrich: (id: string) => void;
 }
 
-export function PebbleCard({
+export const PebbleCard = memo(function PebbleCard({
   item,
   density,
   viewMode,
@@ -46,6 +46,7 @@ export function PebbleCard({
   const monogram = getDomainMonogram(item.url, item.title);
   const imageSrc =
     item.imageDataUrl || (item.image?.startsWith("http") ? item.image : null);
+  const isGif = Boolean(item.image?.toLowerCase().endsWith(".gif"));
   const isCompact = density === "compact";
   const isEnriching = item.status === "enriching" || item.status === "pending";
 
@@ -57,9 +58,9 @@ export function PebbleCard({
     window.setTimeout(() => setCopied(false), 1200);
   };
 
-  // -------- Hover Frosted Quick Actions Pill --------
+  // -------- Hover Quick Actions Pill (zero idle GPU backdrop layer) --------
   const quickActions = (
-    <div className="flex items-center gap-0.5 p-1 rounded-xl bg-white/82 dark:bg-[#17191f]/86 backdrop-blur-xl shadow-[0_6px_18px_-6px_rgba(0,0,0,0.28),0_0_0_1px_rgba(255,255,255,0.2)] dark:shadow-[0_8px_22px_-6px_rgba(0,0,0,0.65),0_0_0_1px_rgba(255,255,255,0.12)] opacity-0 group-hover:opacity-100 transition-all duration-180 translate-y-0.5 group-hover:translate-y-0">
+    <div className="flex items-center gap-0.5 p-1 rounded-xl bg-white/95 dark:bg-[#1a1d24]/95 border border-black/[0.06] dark:border-white/[0.1] shadow-[0_6px_16px_-6px_rgba(0,0,0,0.22)] opacity-0 group-hover:opacity-100 transition-opacity duration-150">
       {item.url && (
         <button
           type="button"
@@ -113,6 +114,7 @@ export function PebbleCard({
               alt={item.title}
               className="w-full h-full object-cover"
               loading="lazy"
+              decoding="async"
             />
           </div>
         ) : (
@@ -198,11 +200,17 @@ export function PebbleCard({
           <img
             src={imageSrc}
             alt={item.title}
-            className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+            className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
             loading="lazy"
+            decoding="async"
           />
           <div className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-black/6 dark:ring-white/8" />
           <div className="absolute top-2.5 right-2.5 z-10">{quickActions}</div>
+          {isGif && (
+            <span className="pointer-events-none absolute bottom-2 right-2 z-10 bg-black/55 text-white text-[10px] font-mono leading-none px-1.5 py-0.5 rounded-md">
+              GIF
+            </span>
+          )}
         </div>
       )}
 
@@ -353,4 +361,4 @@ export function PebbleCard({
       </div>
     </article>
   );
-}
+});

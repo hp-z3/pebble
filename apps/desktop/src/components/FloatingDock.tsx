@@ -52,7 +52,7 @@ export function FloatingDock({
 
   return (
     <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30 select-none">
-      <div className="flex items-center gap-1 p-1.5 rounded-full bg-bg-surface/95 dark:bg-bg-surface/92 backdrop-blur-2xl pebble-float border border-border-subtle">
+      <div className="flex items-center gap-1 p-1.5 rounded-full bg-bg-surface/95 dark:bg-bg-surface/92 backdrop-blur-md pebble-float border border-border-subtle">
         {/* Primary luminous warm capture CTA */}
         <button
           type="button"

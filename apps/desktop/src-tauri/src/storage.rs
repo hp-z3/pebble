@@ -349,6 +349,138 @@ pub fn attach_image_data_url(vault: &Path, item: &mut PebbleItem) {
     }
 }
 
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
+use image::{DynamicImage, Rgb, RgbImage};
+use std::io::Cursor;
+
+const THUMB_MAX_WIDTH: u32 = 640;
+const THUMB_JPEG_QUALITY: u8 = 82;
+
+fn thumbnail_cache_path(thumbs_dir: &Path, rel: &str) -> PathBuf {
+    let safe_name = rel.replace(['/', '\\'], "_");
+    thumbs_dir.join(format!("{safe_name}.jpg"))
+}
+
+fn flatten_to_rgb8(img: DynamicImage) -> RgbImage {
+    if !img.color().has_alpha() {
+        return img.to_rgb8();
+    }
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let mut rgb = RgbImage::new(w, h);
+    for (x, y, px) in rgba.enumerate_pixels() {
+        let a = px[3] as u32;
+        let inv = 255 - a;
+        let r = ((px[0] as u32 * a + 255 * inv) / 255) as u8;
+        let g = ((px[1] as u32 * a + 255 * inv) / 255) as u8;
+        let b = ((px[2] as u32 * a + 255 * inv) / 255) as u8;
+        rgb.put_pixel(x, y, Rgb([r, g, b]));
+    }
+    rgb
+}
+
+/// Attaches a cached static JPEG thumbnail (`<= 640px` wide, quality `82`) for fast list/search
+/// rendering without decoding multi-megabyte animated GIFs on the masonry wall.
+/// Falls back to `attach_image_data_url` for non-raster formats (e.g. SVG).
+pub fn attach_thumbnail_data_url(vault: &Path, thumbs_dir: &Path, item: &mut PebbleItem) {
+    if item.image_data_url.is_some() {
+        return;
+    }
+    let Some(img_ref) = item.image.as_deref() else {
+        return;
+    };
+    let trimmed = img_ref.trim().to_string();
+    if trimmed.is_empty() {
+        return;
+    }
+    if trimmed.starts_with("data:") {
+        item.image_data_url = Some(trimmed);
+        return;
+    }
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return;
+    }
+    if !trimmed.starts_with("assets/") || !is_safe_relative_path(&trimmed) {
+        return;
+    }
+
+    let src = vault.join(&trimmed);
+    if !src.exists() {
+        return;
+    }
+
+    let cache_path = thumbnail_cache_path(thumbs_dir, &trimmed);
+    let src_mtime = fs::metadata(&src).and_then(|m| m.modified()).ok();
+    let cache_fresh = match (fs::metadata(&cache_path).and_then(|m| m.modified()).ok(), src_mtime) {
+        (Some(cm), Some(sm)) => cm >= sm,
+        (Some(_), None) => true,
+        _ => false,
+    };
+
+    if cache_fresh {
+        if let Ok(bytes) = fs::read(&cache_path) {
+            if !bytes.is_empty() {
+                let encoded = BASE64_STANDARD.encode(&bytes);
+                item.image_data_url = Some(format!("data:image/jpeg;base64,{encoded}"));
+                return;
+            }
+        }
+    }
+
+    // Cache miss: decode (first static frame for GIFs), resize if wider than 640px, encode JPEG.
+    let decoded = match image::open(&src) {
+        Ok(d) => d,
+        Err(_) => {
+            attach_image_data_url(vault, item);
+            return;
+        }
+    };
+
+    let resized = if decoded.width() > THUMB_MAX_WIDTH {
+        let target_h = ((decoded.height() as u64 * THUMB_MAX_WIDTH as u64)
+            / decoded.width() as u64)
+            .max(1) as u32;
+        decoded.resize_exact(THUMB_MAX_WIDTH, target_h, FilterType::Triangle)
+    } else {
+        decoded
+    };
+
+    let rgb = flatten_to_rgb8(resized);
+    let mut buf = Cursor::new(Vec::new());
+    let mut encoder = JpegEncoder::new_with_quality(&mut buf, THUMB_JPEG_QUALITY);
+    if encoder
+        .encode(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .is_err()
+    {
+        attach_image_data_url(vault, item);
+        return;
+    }
+
+    let jpeg_bytes = buf.into_inner();
+    if fs::create_dir_all(thumbs_dir).is_ok() {
+        let _ = fs::write(&cache_path, &jpeg_bytes);
+    }
+
+    let encoded = BASE64_STANDARD.encode(&jpeg_bytes);
+    item.image_data_url = Some(format!("data:image/jpeg;base64,{encoded}"));
+}
+
+pub fn remove_cached_thumbnail(thumbs_dir: &Path, image_ref: &str) {
+    let trimmed = image_ref.trim();
+    if trimmed.starts_with("assets/") && is_safe_relative_path(trimmed) {
+        let cache_path = thumbnail_cache_path(thumbs_dir, trimmed);
+        if cache_path.exists() {
+            let _ = fs::remove_file(cache_path);
+        }
+    }
+}
+
 pub fn read_image_data_url(vault: &Path, image_ref: &str) -> Option<String> {
     let trimmed = image_ref.trim();
     if trimmed.starts_with("data:") {
@@ -552,5 +684,65 @@ updated_at: "2026-12-31T15:00:05Z"
         let scanned = scan_vault_items(tmp.path()).unwrap();
         assert_eq!(scanned.len(), 1);
         assert_eq!(scanned[0].0.id, item.id);
+    }
+
+    #[test]
+    fn generates_and_reuses_resized_jpeg_thumbnail_cache() {
+        let vault_tmp = tempdir().unwrap();
+        let thumbs_tmp = tempdir().unwrap();
+
+        let rel = "assets/2026/12/20261231150000-bigimg.png";
+        let abs = vault_tmp.path().join(rel);
+        fs::create_dir_all(abs.parent().unwrap()).unwrap();
+
+        // Create a 1200x800 RGBA PNG (wider than 640px).
+        let img = image::RgbaImage::from_fn(1200, 800, |x, y| {
+            image::Rgba([(x % 255) as u8, (y % 255) as u8, 180, 200])
+        });
+        img.save(&abs).expect("save source png");
+
+        let mut item = PebbleItem {
+            id: "20261231150000-bigimg".to_string(),
+            item_type: "image".to_string(),
+            title: "Big".to_string(),
+            url: None,
+            summary: String::new(),
+            use_cases: vec![],
+            tags: vec![],
+            image: Some(rel.to_string()),
+            image_data_url: None,
+            source: "desktop".to_string(),
+            status: "ready".to_string(),
+            note: String::new(),
+            content: String::new(),
+            created_at: "2026-12-31T15:00:00Z".to_string(),
+            updated_at: "2026-12-31T15:00:00Z".to_string(),
+        };
+
+        attach_thumbnail_data_url(vault_tmp.path(), thumbs_tmp.path(), &mut item);
+        let data_url = item
+            .image_data_url
+            .clone()
+            .expect("thumbnail data url should be set");
+        let b64 = data_url
+            .strip_prefix("data:image/jpeg;base64,")
+            .expect("should be jpeg data url");
+        let bytes = BASE64_STANDARD.decode(b64).expect("valid base64");
+        let decoded = image::load_from_memory(&bytes).expect("valid jpeg");
+        assert_eq!(decoded.width(), 640);
+        assert_eq!(decoded.height(), 426);
+
+        let cache_file = thumbnail_cache_path(thumbs_tmp.path(), rel);
+        assert!(cache_file.exists());
+        let first_mtime = fs::metadata(&cache_file).unwrap().modified().unwrap();
+
+        // Second call must hit the cache (mtime unchanged, exact same bytes returned).
+        let mut item2 = item.clone();
+        item2.image_data_url = None;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        attach_thumbnail_data_url(vault_tmp.path(), thumbs_tmp.path(), &mut item2);
+        let second_mtime = fs::metadata(&cache_file).unwrap().modified().unwrap();
+        assert_eq!(first_mtime, second_mtime);
+        assert_eq!(item2.image_data_url.as_deref(), Some(data_url.as_str()));
     }
 }

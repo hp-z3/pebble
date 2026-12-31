@@ -42,6 +42,7 @@ pub struct AppState {
     db: Mutex<Database>,
     sync_state: Mutex<SyncRuntimeState>,
     config_path: PathBuf,
+    thumbs_dir: PathBuf,
 }
 
 fn now_iso() -> String {
@@ -382,24 +383,29 @@ fn save_config(
 }
 
 #[tauri::command]
-fn list_items(
+async fn list_items(
     state: State<'_, Arc<AppState>>,
     item_type: Option<String>,
     tag: Option<String>,
     limit: Option<usize>,
     offset: Option<usize>,
 ) -> Result<Vec<PebbleItem>, String> {
-    let vault = config::vault_root(&state.config.lock().unwrap());
-    let mut items = state.db.lock().unwrap().list_items(
-        item_type.as_deref(),
-        tag.as_deref(),
-        limit,
-        offset,
-    )?;
-    for item in &mut items {
-        storage::attach_image_data_url(&vault, item);
-    }
-    Ok(items)
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let vault = config::vault_root(&st.config.lock().unwrap());
+        let mut items = st.db.lock().unwrap().list_items(
+            item_type.as_deref(),
+            tag.as_deref(),
+            limit,
+            offset,
+        )?;
+        for item in &mut items {
+            storage::attach_thumbnail_data_url(&vault, &st.thumbs_dir, item);
+        }
+        Ok(items)
+    })
+    .await
+    .map_err(|e| format!("list_items task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -594,6 +600,9 @@ fn delete_item(state: State<'_, Arc<AppState>>, id: String) -> Result<(), String
         (item, fp)
     };
     storage::delete_item_files(&vault, &item, file_path.as_deref())?;
+    if let Some(img) = item.image.as_deref() {
+        storage::remove_cached_thumbnail(&state.thumbs_dir, img);
+    }
     Ok(())
 }
 
@@ -636,10 +645,16 @@ async fn search_items(
         None
     };
 
-    let mut hits = state.db.lock().unwrap().search(&query, q_emb.as_deref())?;
-    for hit in &mut hits {
-        storage::attach_image_data_url(&vault, &mut hit.item);
-    }
+    let st = state.inner().clone();
+    let hits = tauri::async_runtime::spawn_blocking(move || {
+        let mut hits = st.db.lock().unwrap().search(&query, q_emb.as_deref())?;
+        for hit in &mut hits {
+            storage::attach_thumbnail_data_url(&vault, &st.thumbs_dir, &mut hit.item);
+        }
+        Ok::<Vec<SearchHit>, String>(hits)
+    })
+    .await
+    .map_err(|e| format!("search_items task failed: {e}"))??;
     Ok(hits)
 }
 
@@ -659,39 +674,46 @@ async fn ask_ai(
         None
     };
 
-    let mut hits = state.db.lock().unwrap().search(
-        &SearchQuery {
-            query: question.clone(),
-            item_type: None,
-            tag: None,
-            limit: Some(k),
-        },
-        q_emb.as_deref(),
-    )?;
+    let st = state.inner().clone();
+    let question_for_ai = question.clone();
+    let sources = tauri::async_runtime::spawn_blocking(move || {
+        let mut hits = st.db.lock().unwrap().search(
+            &SearchQuery {
+                query: question,
+                item_type: None,
+                tag: None,
+                limit: Some(k),
+            },
+            q_emb.as_deref(),
+        )?;
 
-    // Fallback to recent items if keyword/vector matched nothing so Ask AI still has context.
-    if hits.is_empty() {
-        let recent = state
-            .db
-            .lock()
-            .unwrap()
-            .list_items(None, None, Some(k), Some(0))?;
-        hits = recent
-            .into_iter()
-            .map(|item| SearchHit {
-                item,
-                score: 0.0,
-                match_type: "recent".to_string(),
-            })
-            .collect();
-    }
+        // Fallback to recent items if keyword/vector matched nothing so Ask AI still has context.
+        if hits.is_empty() {
+            let recent = st
+                .db
+                .lock()
+                .unwrap()
+                .list_items(None, None, Some(k), Some(0))?;
+            hits = recent
+                .into_iter()
+                .map(|item| SearchHit {
+                    item,
+                    score: 0.0,
+                    match_type: "recent".to_string(),
+                })
+                .collect();
+        }
 
-    let mut sources: Vec<PebbleItem> = hits.into_iter().map(|h| h.item).collect();
-    for s in &mut sources {
-        storage::attach_image_data_url(&vault, s);
-    }
+        let mut sources: Vec<PebbleItem> = hits.into_iter().map(|h| h.item).collect();
+        for s in &mut sources {
+            storage::attach_thumbnail_data_url(&vault, &st.thumbs_dir, s);
+        }
+        Ok::<Vec<PebbleItem>, String>(sources)
+    })
+    .await
+    .map_err(|e| format!("ask_ai retrieval failed: {e}"))??;
 
-    let answer = ai::ask_ai(&cfg, &question, &sources).await?;
+    let answer = ai::ask_ai(&cfg, &question_for_ai, &sources).await?;
     Ok(AskAiResponse { answer, sources })
 }
 
@@ -804,6 +826,7 @@ pub fn run() {
     let _ = std::fs::create_dir_all(&vault);
 
     let db_path = config::default_db_path();
+    let thumbs_dir = config::default_thumbs_dir();
     let db = Database::open(&db_path).expect("Failed to initialize Pebble SQLite index");
     let _ = db.rebuild_index(&vault);
 
@@ -817,6 +840,7 @@ pub fn run() {
             last_sync_instant: None,
         }),
         config_path,
+        thumbs_dir,
     });
 
     let bg_state = state.clone();

@@ -72,7 +72,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(
 
           {/* Centered Sculpted Hero Command Pill */}
           <div
-            className={`w-full max-w-[640px] h-[52px] pl-4.5 pr-1.5 rounded-[20px] bg-bg-surface/96 backdrop-blur-xl flex items-center gap-2.5 ${
+            className={`w-full max-w-[640px] h-[52px] pl-4.5 pr-1.5 rounded-[20px] bg-bg-surface/96 backdrop-blur-md flex items-center gap-2.5 ${
               mode === "ask"
                 ? "pebble-command-pill-ask"
                 : "pebble-command-pill"
@@ -267,7 +267,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(
 
           {/* Centered Floating Tag Cloud Tray */}
           {tagsOpen && (
-            <div className="mt-3 w-full max-w-[680px] p-3 rounded-2xl bg-bg-surface/95 backdrop-blur-2xl pebble-float border border-border-subtle animate-modal-in">
+            <div className="mt-3 w-full max-w-[680px] p-3 rounded-2xl bg-bg-surface/95 backdrop-blur-md pebble-float border border-border-subtle animate-modal-in">
               {allTags.length === 0 ? (
                 <div className="text-center py-2 text-[12px] text-text-tertiary">
                   收藏灵感后将自动生成 AI 标签

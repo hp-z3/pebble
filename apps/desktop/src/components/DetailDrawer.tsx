@@ -61,7 +61,7 @@ export function DetailDrawer({
     setTagDraft("");
     setConfirmDelete(false);
     setJustSaved(false);
-  }, [item]);
+  }, [item?.id, item?.status, item?.updatedAt]);
 
   if (!item) return null;
 

@@ -40,6 +40,19 @@ pub fn default_db_path() -> PathBuf {
     }
 }
 
+pub fn default_thumbs_dir() -> PathBuf {
+    if let Some(data) = dirs::data_local_dir() {
+        data.join("dev.pebble.app").join("thumbs")
+    } else if let Some(home) = dirs::home_dir() {
+        home.join(".local")
+            .join("share")
+            .join("dev.pebble.app")
+            .join("thumbs")
+    } else {
+        PathBuf::from("thumbs")
+    }
+}
+
 pub fn load_config(path: &Path) -> Result<AppConfig, String> {
     if !path.exists() {
         let cfg = AppConfig::default();
