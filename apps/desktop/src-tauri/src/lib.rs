@@ -272,8 +272,8 @@ fn toggle_quick_capture(app: &AppHandle) {
 
 fn show_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.show();
         let _ = win.unminimize();
+        let _ = win.show();
         let _ = win.set_focus();
     }
 }
@@ -930,6 +930,13 @@ pub fn run() {
             open_main_window,
             open_external_url,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Pebble desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building Pebble desktop application")
+        .run(|app_handle, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_main_window(app_handle);
+            }
+            let _ = (&app_handle, &event);
+        });
 }
