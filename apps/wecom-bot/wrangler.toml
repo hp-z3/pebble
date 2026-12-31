@@ -1,0 +1,19 @@
+name = "pebble-wecom-bot"
+main = "src/index.ts"
+compatibility_date = "2025-02-01"
+
+[vars]
+# Non-sensitive defaults (override in dashboard or wrangler secrets)
+GITHUB_BRANCH = "main"
+AI_API_BASE_URL = "https://api.openai.com/v1"
+AI_CHAT_MODEL = "gpt-4o-mini"
+AI_VISION_MODEL = "gpt-4o-mini"
+JINA_READER_ENABLED = "false"
+
+# Set secrets via:
+#   wrangler secret put WECOM_CORP_ID
+#   wrangler secret put WECOM_TOKEN
+#   wrangler secret put WECOM_ENCODING_AES_KEY
+#   wrangler secret put GITHUB_TOKEN
+#   wrangler secret put GITHUB_REPO
+#   wrangler secret put AI_API_KEY

@@ -1,0 +1,18 @@
+# WeCom (企业微信自建应用)
+WECOM_CORP_ID=wwxxxxxxxxxxxxxxxx
+WECOM_TOKEN=your_wecom_callback_token
+WECOM_ENCODING_AES_KEY=your_43_char_encoding_aes_key_here
+
+# GitHub Vault Repository
+GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+GITHUB_REPO=your-username/pebble-vault
+GITHUB_BRANCH=main
+
+# OpenAI-compatible AI Endpoint
+AI_API_BASE_URL=https://api.openai.com/v1
+AI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+AI_CHAT_MODEL=gpt-4o-mini
+AI_VISION_MODEL=gpt-4o-mini
+
+# Optional: fallback to https://r.jina.ai/<url> when scraping fails or yields little text
+JINA_READER_ENABLED=false
